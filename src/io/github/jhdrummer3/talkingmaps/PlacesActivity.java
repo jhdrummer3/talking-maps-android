@@ -86,10 +86,12 @@ public class PlacesActivity extends Screen {
         String start = Store.places(s).isEmpty() ? "Home" : "";
         ask("Name for this place", "A name, such as Home or Work", start, name -> {
             if (name.isEmpty()) name = Core.str(f, "address");
-            Store.addPlace(this, s, name, f);
+            String used = Store.addPlace(this, s, name, f);
             Checker.schedule(this);
             showSaved();
-            say("Saved " + name + ". It's now the place you're looking at, and it will get weather alerts.");
+            say("Saved " + used + "."
+                + (used.equals(name) ? "" : " " + name + " is already a saved place, so this one is called " + used + ".")
+                + " It's now the place you're looking at, and it will get weather alerts.");
         });
     }
 
@@ -116,10 +118,15 @@ public class PlacesActivity extends Screen {
                         say("Renamed to " + name + ".");
                     });
                 } else {
+                    boolean wasChosen = p == place();
                     Store.removePlace(this, s, i);
                     Checker.schedule(this);
                     showSaved();
-                    say("Removed " + Core.str(p, "name") + ".");
+                    JSONObject now = place();
+                    // When the chosen place is the one removed, say which
+                    // place is chosen now.
+                    say("Removed " + Core.str(p, "name") + "."
+                        + (wasChosen && now != null ? " " + Core.str(now, "name") + " is the place you're looking at now." : ""));
                 }
             });
         });

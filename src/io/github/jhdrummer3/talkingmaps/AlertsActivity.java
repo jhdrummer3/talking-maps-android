@@ -39,7 +39,6 @@ public class AlertsActivity extends Screen {
         showHistory();
     }
 
-    @SuppressWarnings("unchecked")
     private void load() {
         JSONObject p = place();
         List<String> l = new ArrayList<>();
@@ -48,17 +47,20 @@ public class AlertsActivity extends Screen {
             lines(alerts, l);
             return;
         }
-        l.add("Getting alerts for " + Core.str(p, "name") + "...");
-        lines(alerts, l);
-        run(() -> Core.getAlerts(s, p), (got, err) -> {
-            if (err != null) {
-                List<String> e = new ArrayList<>();
-                e.add("Couldn't get weather alerts. " + Core.why(err));
-                lines(alerts, e);
-                return;
-            }
-            lines(alerts, Core.alertLines(s, p, got));
+        Core.Weather c = cached(p);
+        if (c != null && c.alertsAsked) {
+            lines(alerts, Core.alertLines(s, p, c));
             focusFirst(alerts);
+            if (fresh(c)) return;
+        } else {
+            l.add("Getting alerts for " + Core.str(p, "name") + "...");
+            lines(alerts, l);
+        }
+        boolean shown = c != null && c.alertsAsked;
+        loadWeather(p, got -> {
+            // A check that failed is said as failed, never as "no alerts".
+            lines(alerts, Core.alertLines(s, p, got));
+            if (!shown) focusFirst(alerts);
         });
     }
 
@@ -66,8 +68,8 @@ public class AlertsActivity extends Screen {
         JSONArray h = Store.state(this).optJSONArray("history");
         List<String> l = new ArrayList<>();
         if (h == null || h.length() == 0) {
-            l.add("No notifications yet. Talking Maps tells you about severe weather, rain, "
-                + "sunny days and traffic for your saved places.");
+            l.add("No notifications yet. Talking Maps tells you about severe weather, rain and snow, "
+                + "sunny days, traffic, and when to leave for trips you plan.");
         } else {
             for (int i = h.length() - 1; i >= 0; i--) {
                 JSONObject e = h.optJSONObject(i);
@@ -79,10 +81,10 @@ public class AlertsActivity extends Screen {
 
     private void checkNow() {
         say("Checking every place...");
-        run(() -> Checker.checkAll(getApplicationContext()), (told, err) -> {
+        run(() -> Checker.checkAll(getApplicationContext(), true), (said, err) -> {
             if (err != null) say("Checking failed: " + Core.why(err));
-            else if (told < 0) say("A check is already running. Try again in a minute.");
-            else say("Checked every place. " + told + " new alert" + (told == 1 ? "" : "s") + ".");
+            else if (said == null) say("A check is already running. Try again in a minute.");
+            else say(said);
             load();
             showHistory();
         });

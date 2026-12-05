@@ -25,7 +25,8 @@ final class Store {
             "alert_severe", true, "alert_rain", true, "alert_sunny", true, "alert_traffic", true,
             "nice_min_f", 65, "nice_max_f", 85, "traffic_minutes", 10,
             "speak_alerts", true, "notify", true, "keep_watching", true, "help_at_start", false,
-            "places", new JSONArray(), "current", 0, "routes", new JSONArray());
+            "places", new JSONArray(), "current", 0, "routes", new JSONArray(),
+            "avoid_tolls", false, "avoid_highways", false, "avoid_ferries", false);
     }
 
     private static SharedPreferences prefs(Context c) {
@@ -56,7 +57,7 @@ final class Store {
 
     static synchronized JSONObject state(Context c) {
         JSONObject st = read(c, "state");
-        for (String k : new String[]{"seen_alerts", "rain", "sunny", "traffic"})
+        for (String k : new String[]{"seen_alerts", "rain", "sunny", "traffic", "trips_told"})
             if (!st.has(k)) Core.put(st, k, new JSONObject());
         if (!st.has("history")) Core.put(st, "history", new JSONArray());
         return st;
@@ -72,6 +73,29 @@ final class Store {
         prefs(c).edit().putString("state", st.toString()).apply();
     }
 
+    /** Planned trips, soonest first. They are kept apart from the settings,
+     *  so that a screen saving its settings can't undo a change the trip
+     *  reminders made in the meantime. */
+    static synchronized JSONArray trips(Context c) {
+        try {
+            return new JSONArray(prefs(c).getString("trips", "[]"));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    static synchronized void saveTrips(Context c, JSONArray trips) {
+        prefs(c).edit().putString("trips", trips.toString()).apply();
+    }
+
+    /** Change one setting, without touching the others. */
+    static synchronized void set(Context c, JSONObject s, String key, Object value) {
+        Core.put(s, key, value);
+        JSONObject fresh = settings(c);
+        Core.put(fresh, key, value);
+        save(c, fresh);
+    }
+
     static List<JSONObject> places(JSONObject s) {
         return Core.list(s.optJSONArray("places"));
     }
@@ -84,26 +108,47 @@ final class Store {
         return p.get(i >= 0 && i < p.size() ? i : 0);
     }
 
-    static void addPlace(Context c, JSONObject s, String name, JSONObject f) {
+    private static boolean named(List<JSONObject> places, String name) {
+        for (JSONObject x : places) if (Core.str(x, "name").equalsIgnoreCase(name)) return true;
+        return false;
+    }
+
+    /** Save a place and make it the chosen one. Returns the name it was
+     *  saved under. A different place may already have the name asked for:
+     *  then this one gets a number after it, such as "Springfield 2".
+     *  Saving a place must never drop another one unasked. Saving the
+     *  same spot again under its own name just saves it again. */
+    static String addPlace(Context c, JSONObject s, String name, JSONObject f) {
         JSONObject p = Core.o("name", name, "address", Core.str(f, "address"),
             "lat", f.optDouble("lat"), "lon", f.optDouble("lon"), "city", Core.str(f, "city"),
             "state", Core.str(f, "state"), "zip", Core.str(f, "zip"), "country", Core.str(f, "country"));
-        JSONArray old = s.optJSONArray("places");
-        JSONArray keep = new JSONArray();
-        if (old != null) for (int i = 0; i < old.length(); i++) {
-            JSONObject o = old.optJSONObject(i);
-            if (!Core.str(o, "name").equalsIgnoreCase(name)) keep.put(o);
+        List<JSONObject> places = places(s);
+        for (JSONObject x : places) {
+            if (Core.str(x, "name").equalsIgnoreCase(name) && !Core.placeKey(x).equals(Core.placeKey(p))) {
+                int n = 2;
+                while (named(places, name + " " + n)) n++;
+                Core.put(p, "name", name + " " + n);
+                break;
+            }
         }
+        String used = Core.str(p, "name");
+        JSONArray keep = new JSONArray();
+        for (JSONObject o : places) if (!Core.str(o, "name").equalsIgnoreCase(used)) keep.put(o);
         keep.put(p);
         Core.put(s, "places", keep, "current", keep.length() - 1);
         save(c, s);
+        return used;
     }
 
+    /** Remove a place. The chosen place stays chosen, unless it is the one
+     *  removed: then the first place takes over. */
     static void removePlace(Context c, JSONObject s, int index) {
         JSONArray old = s.optJSONArray("places");
+        int cur = s.optInt("current", 0);
         JSONArray keep = new JSONArray();
         for (int i = 0; i < old.length(); i++) if (i != index) keep.put(old.opt(i));
-        Core.put(s, "places", keep, "current", 0);
+        int now = cur == index ? 0 : cur > index ? cur - 1 : cur;
+        Core.put(s, "places", keep, "current", Math.max(0, Math.min(now, keep.length() - 1)));
         save(c, s);
     }
 

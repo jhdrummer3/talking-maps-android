@@ -87,6 +87,10 @@ public class ExploreActivity extends Screen {
         double step = stepMeters();
         lat -= dy * step / 111320;
         lon += dx * step / (111320 * Math.cos(Math.toRadians(lat)));
+        // East of 180 degrees comes -180 again, as on a globe. Without this
+        // the map runs off the edge of the world at the date line.
+        lon = ((lon + 180) % 360 + 360) % 360 - 180;
+        where = "";   // the address known so far was for the old spot
         String dir = dy < 0 ? "North" : dy > 0 ? "South" : dx > 0 ? "East" : "West";
         say(dir + ", " + Core.fmtMeters(step, s.optBoolean("metric")) + ". Finding what's here...");
         whatsHere(true);

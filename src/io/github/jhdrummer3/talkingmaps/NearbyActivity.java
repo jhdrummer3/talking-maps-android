@@ -22,6 +22,7 @@ public class NearbyActivity extends Screen {
     private LinearLayout out;
     private List<JSONObject> near = new ArrayList<>();
     private JSONObject center;   // set when coming from Explore the map
+    private int searches = 0;    // counts the searches; the newest one counts
 
     @Override
     String title() {
@@ -75,7 +76,11 @@ public class NearbyActivity extends Screen {
         double r = Core.RADII_MILES[Math.max(0, radius.getSelectedItemPosition())] * 1609.344;
         double lat = at.optDouble("lat"), lon = at.optDouble("lon");
         say("Looking for " + (q.isEmpty() ? cat.toLowerCase() : q) + "...");
+        // Only the newest search counts: an older one that answers late
+        // can't replace newer results.
+        final int mine = ++searches;
         run(() -> Core.findPlaces(s, lat, lon, cat, r, q.isEmpty() ? null : q), (res, err) -> {
+            if (mine != searches) return;
             if (err != null) {
                 say("Couldn't look nearby. " + Core.why(err));
                 return;
@@ -112,11 +117,8 @@ public class NearbyActivity extends Screen {
             } else if (it.startsWith("Save")) {
                 save(n);
             } else {
-                List<String> bits = new ArrayList<>();
-                bits.add(Core.placeLine(n, s.optBoolean("metric")) + ".");
-                if (!Core.str(n, "phone").isEmpty()) bits.add("Phone " + Core.str(n, "phone") + ".");
-                if (!Core.str(n, "hours").isEmpty()) bits.add("Hours: " + Core.str(n, "hours") + ".");
-                message(Core.str(n, "name"), Core.join("\n", bits));
+                // The phone number, hours and gas prices are part of the line.
+                message(Core.str(n, "name"), Core.placeLine(n, s.optBoolean("metric")) + ".");
             }
         });
     }
@@ -127,9 +129,11 @@ public class NearbyActivity extends Screen {
                 "city", "", "state", "", "zip", "", "country", "");
             Core.put(p, "lat", n.optDouble("lat"), "lon", n.optDouble("lon"));
             ask("Name for this place", "A name for this place", Core.str(n, "name"), nm -> {
-                Store.addPlace(this, s, nm.isEmpty() ? Core.str(n, "name") : nm, p);
+                String name = nm.isEmpty() ? Core.str(n, "name") : nm;
+                String used = Store.addPlace(this, s, name, p);
                 Checker.schedule(this);
-                say("Saved " + (nm.isEmpty() ? Core.str(n, "name") : nm) + ".");
+                say("Saved " + used + "."
+                    + (used.equals(name) ? "" : " " + name + " is already a saved place, so this one is called " + used + "."));
             });
         });
     }

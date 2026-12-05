@@ -25,7 +25,7 @@ public class SettingsActivity extends Screen {
         toggle("Metric units: Celsius and kilometers", "metric");
         heading("Alerts");
         toggle("Severe weather alerts", "alert_severe");
-        toggle("Rain starting or coming soon", "alert_rain");
+        toggle("Rain or snow starting or coming soon", "alert_rain");
         toggle("Nice sunny days", "alert_sunny");
         toggle("Traffic on watched routes (needs a Google key)", "alert_traffic");
         toggle("Keep watching in the background", "keep_watching");
@@ -72,16 +72,18 @@ public class SettingsActivity extends Screen {
         heading("Google key (optional)");
         text("Without a key, Talking Maps uses free services: OpenStreetMap, Open-Meteo and the "
             + "US National Weather Service. A Google Maps Platform key adds bus and train directions, "
-            + "traffic, and Google's places and weather. Google charges past its free monthly amount.");
+            + "traffic, tolls and their prices, avoiding tolls, highways or ferries, gas prices, "
+            + "and Google's places and weather. Google charges past its free monthly amount.");
         key = field("Google API key", "Paste your key here", false, null);
         key.setText(Core.key(s));
         button("Save and test the key", this::saveKey);
     }
 
     private void saveKey() {
-        String k = key.getText().toString().trim();
-        Core.put(s, "google_key", k);
-        Store.save(this, s);
+        // A key has no blanks or line breaks in it; a pasted one can.
+        String k = key.getText().toString().replaceAll("\\s+", "");
+        key.setText(k);
+        Store.set(this, s, "google_key", k);
         if (k.isEmpty()) {
             say("Key removed. Talking Maps will use the free services.");
             return;

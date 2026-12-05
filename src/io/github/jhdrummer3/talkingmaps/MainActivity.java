@@ -94,7 +94,6 @@ public class MainActivity extends Screen {
         refresh(false);
     }
 
-    @SuppressWarnings("unchecked")
     private void refresh(boolean always) {
         JSONObject p = place();
         if (p == null) {
@@ -102,19 +101,17 @@ public class MainActivity extends Screen {
                 + "by typing an address or using where you are now.");
             return;
         }
-        Object[] c = cached(p);
-        if (c != null) summary.setText(Core.weatherSummary(s, p, (JSONObject) c[0], (List<JSONObject>) c[1]));
-        if (!always && c != null && System.currentTimeMillis() / 1000 - (Long) c[2] < 600) return;
-        if (c == null) summary.setText("Getting the weather for " + Core.str(p, "name") + "...");
+        // Only this place's own weather is shown: never another place's.
+        Core.Weather c = cached(p);
+        summary.setText(Core.weatherSummary(s, p, c));
+        if (!always && fresh(c)) return;
         if (always) say("Getting the weather...");
-        loadWeather(p, (got, err) -> {
-            if (err != null) {
-                say("Couldn't get the weather. " + Core.why(err));
-                return;
-            }
-            String text = Core.weatherSummary(s, p, (JSONObject) got[0], (List<JSONObject>) got[1]);
+        loadWeather(p, got -> {
+            String text = Core.weatherSummary(s, p, got);
             summary.setText(text);
-            if (always) say(text);
+            // A failure is always said. The weather itself is said when it
+            // was asked for.
+            if (always || got.weather == null) say(text);
         });
     }
 }

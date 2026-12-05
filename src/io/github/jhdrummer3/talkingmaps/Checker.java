@@ -1,12 +1,14 @@
 // Talking Maps for Android: looks at every saved place and watched route,
-// then decides what to tell you about: severe weather, rain starting or
-// coming soon, a nice sunny day, and traffic. It runs in the background
-// every 15 minutes or more (Android's shortest), and when you ask.
+// then decides what to tell you about: severe weather, rain or snow
+// starting or coming soon, a nice sunny day, and traffic. It runs in the
+// background every 15 minutes or more (Android's shortest), and when you
+// ask. It also gives the reminders for planned trips, on time, by alarm.
 //
 // Copyright (C) 2026 Josh. GPL-3.0-or-later.
 
 package io.github.jhdrummer3.talkingmaps;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -15,6 +17,7 @@ import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.app.job.JobService;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -30,6 +33,8 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,10 +43,12 @@ import java.util.concurrent.TimeUnit;
 
 public class Checker extends JobService {
     static final int JOB_ID = 1;
+    static final int TRIP_ALARM = 2;
 
     /** The last weather and alerts got for each place, by place key. */
-    static final Map<String, Object[]> CACHE = new HashMap<>();
-    /** What the traffic is like on each watched route, by name. */
+    static final Map<String, Core.Weather> CACHE = new HashMap<>();
+    /** What the traffic is like on each watched route, by name, from the
+     *  last check. A route that wasn't checked isn't in it. */
     static final Map<String, String> TRAFFIC = new HashMap<>();
     private static boolean checking = false;
 
@@ -50,7 +57,10 @@ public class Checker extends JobService {
     static void schedule(Context c) {
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         JSONObject s = Store.settings(c);
-        if (!s.optBoolean("keep_watching", true) || Store.places(s).isEmpty() && s.optJSONArray("routes").length() == 0) {
+        scheduleTrips(c);
+        boolean any = !Store.places(s).isEmpty() || s.optJSONArray("routes").length() > 0
+            || Store.trips(c).length() > 0;
+        if (!s.optBoolean("keep_watching", true) || !any) {
             js.cancel(JOB_ID);
             return;
         }
@@ -66,10 +76,20 @@ public class Checker extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        Context c = getApplicationContext();
         new Thread(() -> {
             try {
-                checkAll(getApplicationContext());
+                checkAll(c, false);
             } catch (Exception ignored) {
+            }
+            try {
+                // The traffic for trips planned soon is checked here, where
+                // there is time to ask Google. The reminders come by alarm.
+                List<String[]> tell = checkTrips(c, true);
+                scheduleTrips(c);
+                speakAll(c, Store.settings(c), tell);
+            } catch (Exception ignored) {
+                scheduleTrips(c);
             } finally {
                 jobFinished(params, false);
             }
@@ -82,18 +102,57 @@ public class Checker extends JobService {
         return true;
     }
 
+    // ----- what is known about each place -----
+
+    /** Keep what a check got for a place, and return what is now known.
+     *  A failed check never wipes out weather already known, and never
+     *  becomes "no alerts": alerts already known stay, with the error. */
+    static Core.Weather keep(String k, Core.Weather got) {
+        synchronized (CACHE) {
+            Core.Weather old = CACHE.get(k);
+            Core.Weather now = new Core.Weather();
+            now.weather = got.weather;
+            now.alerts = got.alerts;
+            now.alertsAsked = got.alertsAsked;
+            now.weatherError = got.weatherError;
+            now.alertsError = got.alertsError;
+            now.when = got.when;
+            if (old != null) {
+                if (now.weather == null) now.weather = old.weather;
+                // Alerts already known stay. An old "none" does not: after a
+                // failed check, none is no longer known.
+                if (now.alerts == null && !now.alertsError.isEmpty() && old.alerts != null && !old.alerts.isEmpty())
+                    now.alerts = old.alerts;
+                if (!now.alertsAsked && old.alertsAsked) {
+                    // This check didn't ask about alerts at all.
+                    now.alerts = old.alerts;
+                    now.alertsAsked = true;
+                    now.alertsError = old.alertsError;
+                }
+            }
+            CACHE.put(k, now);
+            return now;
+        }
+    }
+
+    static Core.Weather cached(JSONObject p) {
+        if (p == null) return null;
+        synchronized (CACHE) {
+            return CACHE.get(Core.placeKey(p));
+        }
+    }
+
     // ----- checking -----
 
     /** Check everything now. Call it away from the screen's thread.
-     *  Returns how many new alerts there were, or -1 if a check was
-     *  already going. */
-    static int checkAll(Context c) {
+     *  Returns what to say about it, or null if a check was already going. */
+    static String checkAll(Context c, boolean manual) {
         synchronized (Checker.class) {
-            if (checking) return -1;
+            if (checking) return null;
             checking = true;
         }
         try {
-            return check(c);
+            return check(c, manual);
         } finally {
             synchronized (Checker.class) {
                 checking = false;
@@ -101,77 +160,102 @@ public class Checker extends JobService {
         }
     }
 
-    private static int check(Context c) {
+    private static String check(Context c, boolean manual) {
         JSONObject s = Store.settings(c);
-        Map<String, Object[]> places = new HashMap<>();
-        for (JSONObject p : Store.places(s)) {
-            JSONObject w = null;
-            List<JSONObject> a = null;
-            String err = null;
-            try {
-                w = Core.getWeather(s, p.optDouble("lat"), p.optDouble("lon"));
-                if (s.optBoolean("alert_severe")) a = Core.getAlerts(s, p);
-            } catch (Exception e) {
-                err = Core.why(e);
-            }
-            places.put(Core.placeKey(p), new Object[]{p, w, a, err});
-        }
-        Map<String, Object[]> routes = new HashMap<>();
-        if (!Core.key(s).isEmpty() && s.optBoolean("alert_traffic")) {
-            for (JSONObject r : Core.list(s.optJSONArray("routes"))) {
+        List<JSONObject> places = Store.places(s);
+        List<JSONObject> rs = Core.list(s.optJSONArray("routes"));
+        if (places.isEmpty() && rs.isEmpty()) return "There is nothing to check yet. Save a place first, in Places.";
+        Map<String, Object[]> got = new LinkedHashMap<>();
+        for (JSONObject p : places)
+            got.put(Core.placeKey(p), new Object[]{p, Core.fetchAll(s, p, s.optBoolean("alert_severe"))});
+        Map<String, Object[]> routes = new LinkedHashMap<>();
+        String key = Core.key(s);
+        if (!key.isEmpty() && s.optBoolean("alert_traffic")) {
+            for (JSONObject r : rs) {
                 try {
-                    routes.put(Core.str(r, "name"), new Object[]{r, Core.route(s, r.optJSONObject("from"), r.optJSONObject("to"), "DRIVE"), null});
+                    // Google only. The free router knows nothing about
+                    // traffic, so its answer must never be read as
+                    // "traffic is normal".
+                    routes.put(Core.str(r, "name"), new Object[]{r, Core.googleRoute(key, r.optJSONObject("from"),
+                        r.optJSONObject("to"), "DRIVE", s.optBoolean("metric"), null, 0, false), null});
                 } catch (Exception e) {
                     routes.put(Core.str(r, "name"), new Object[]{r, null, Core.why(e)});
                 }
             }
         }
-        return evaluate(c, s, places, routes);
+        List<String[]> tell = new ArrayList<>();   // title, body, urgent
+        String said;
+        // The saved state is read and written in one go, so that a trip
+        // reminder given at the same moment can't be lost.
+        synchronized (Store.class) {
+            said = evaluate(c, s, got, routes, manual, tell);
+        }
+        speakAll(c, s, tell);
+        return said;
     }
 
-    @SuppressWarnings("unchecked")
-    private static int evaluate(Context c, JSONObject s, Map<String, Object[]> places, Map<String, Object[]> routes) {
+    private static String evaluate(Context c, JSONObject s, Map<String, Object[]> places, Map<String, Object[]> routes,
+                                   boolean manual, List<String[]> tell) {
         JSONObject st = Store.state(c);
         long now = System.currentTimeMillis() / 1000;
         String today = LocalDate.now().toString();
-        String unit = Core.unit(s);
-        List<String[]> tell = new ArrayList<>();   // title, body, urgent
+        int told = 0;
+        // What couldn't be checked, as name and reason, to be said later.
+        List<String[]> noWeather = new ArrayList<>(), noAlerts = new ArrayList<>(), noTraffic = new ArrayList<>();
+        boolean nothing = !places.isEmpty();
         for (Map.Entry<String, Object[]> e : places.entrySet()) {
             String k = e.getKey();
             JSONObject p = (JSONObject) e.getValue()[0];
-            JSONObject w = (JSONObject) e.getValue()[1];
-            List<JSONObject> alerts = (List<JSONObject>) e.getValue()[2];
-            if (e.getValue()[3] != null) continue;
+            Core.Weather fresh = (Core.Weather) e.getValue()[1];
             String name = Core.str(p, "name");
             if (name.isEmpty()) name = Core.str(p, "city");
             if (name.isEmpty()) name = "your place";
-            synchronized (CACHE) {
-                CACHE.put(k, new Object[]{w, alerts, now});
-            }
-            // Severe weather: tell about each alert once.
+            if (!fresh.weatherError.isEmpty()) noWeather.add(new String[]{name, fresh.weatherError});
+            if (!fresh.alertsError.isEmpty()) noAlerts.add(new String[]{name, fresh.alertsError});
+            if (fresh.weather != null || fresh.alerts != null) nothing = false;
+            List<JSONObject> alerts = fresh.alerts;
+            JSONObject w = fresh.weather;
+            keep(k, fresh);
+            // Severe weather: tell about each alert once. An alert is
+            // remembered for two days after it was last there, not just
+            // until the next check. So it isn't told again when one check
+            // comes back empty by mistake, or another service answers.
             if (alerts != null) {
                 JSONObject seenAll = st.optJSONObject("seen_alerts");
-                Set<String> seen = new HashSet<>();
-                JSONArray sa = seenAll.optJSONArray(k);
-                if (sa != null) for (int i = 0; i < sa.length(); i++) seen.add(sa.optString(i));
-                JSONArray ids = new JSONArray();
-                for (JSONObject a : alerts) {
-                    ids.put(Core.str(a, "id"));
-                    if (seen.contains(Core.str(a, "id"))) continue;
-                    String body = Core.str(a, "title");
-                    if (!Core.str(a, "ends").isEmpty()) body += " Until " + Core.str(a, "ends") + ".";
-                    String instr = Core.str(a, "instruction");
-                    if (!instr.isEmpty()) body += " " + (instr.length() > 300 ? instr.substring(0, 300) : instr);
-                    String sev = Core.str(a, "severity");
-                    tell.add(new String[]{"Weather alert for " + name, body,
-                        sev.equals("severe") || sev.equals("extreme") ? "1" : ""});
+                Object old = seenAll.opt(k);
+                JSONObject seen = new JSONObject();
+                if (old instanceof JSONArray) {   // older versions kept a list
+                    for (int i = 0; i < ((JSONArray) old).length(); i++) Core.put(seen, ((JSONArray) old).optString(i), now);
+                } else if (old instanceof JSONObject) {
+                    for (Iterator<String> it = ((JSONObject) old).keys(); it.hasNext(); ) {
+                        String id = it.next();
+                        long when = ((JSONObject) old).optLong(id);
+                        if (now - when < 48 * 3600) Core.put(seen, id, when);
+                    }
                 }
-                Core.put(seenAll, k, ids);
+                for (JSONObject a : alerts) {
+                    String id = Core.str(a, "id");
+                    if (!seen.has(id)) {
+                        String body = Core.str(a, "title");
+                        if (!Core.str(a, "ends").isEmpty()) body += " Until " + Core.str(a, "ends") + ".";
+                        String instr = Core.str(a, "instruction");
+                        if (!instr.isEmpty()) body += " " + (instr.length() > 300 ? instr.substring(0, 300) : instr);
+                        String sev = Core.str(a, "severity");
+                        tell.add(new String[]{"Weather alert for " + name, body,
+                            sev.equals("severe") || sev.equals("extreme") ? "1" : ""});
+                        told++;
+                    }
+                    Core.put(seen, id, now);
+                }
+                Core.put(seenAll, k, seen);
             }
             if (w == null) continue;
             JSONObject n = Core.obj(w, "now");
             List<JSONObject> hours = Core.list(w.optJSONArray("hours"));
-            // Rain: tell when it starts, or is likely within 2 hours.
+            // The unit these numbers came in. The Units setting may have
+            // changed while they were being fetched.
+            String unit = Core.unit(s, w);
+            // Rain or snow: tell when it starts, or is likely within 2 hours.
             if (s.optBoolean("alert_rain")) {
                 JSONObject rainAll = st.optJSONObject("rain");
                 JSONObject r = rainAll.optJSONObject(k);
@@ -190,12 +274,22 @@ public class Checker extends JobService {
                 }
                 if (raining || soon != null) {
                     if (!r.optBoolean("active") && now - r.optLong("at") > 3 * 3600) {
-                        String body = raining
-                            ? "It's raining at " + name + " now: " + Core.str(n, "text") + ", " + Core.t(n, "temp") + unit + "."
-                            : "Rain is likely at " + name + " around " + Core.str(soon, "label") + ", "
+                        String what, body;
+                        if (raining) {
+                            what = Core.wetWord(Core.str(n, "kind"), n.opt("temp"), unit);
+                            body = "It's " + (what.equals("snow") ? "snowing" : "raining") + " at " + name + " now: "
+                                + Core.str(n, "text") + ", " + Core.t(n, "temp") + unit + ".";
+                        } else {
+                            what = Core.wetWord(Core.str(soon, "kind"), soon.opt("temp"), unit);
+                            // The hour is on the clock at the place, which is
+                            // named when it isn't this phone's.
+                            String when = (Core.str(soon, "label") + " " + Core.clockName(Core.str(w, "zone"))).trim();
+                            body = Core.cap(what) + " is likely at " + name + " around " + when + ", "
                                 + soon.optInt("rain_chance") + " percent chance, about " + Core.t(soon, "temp") + unit
                                 + ". Now it's " + Core.t(n, "temp") + unit + ".";
-                        tell.add(new String[]{"Rain at " + name, body, ""});
+                        }
+                        tell.add(new String[]{Core.cap(what) + " at " + name, body, ""});
+                        told++;
                         Core.put(r, "active", true, "at", now);
                     }
                 } else {
@@ -206,7 +300,7 @@ public class Checker extends JobService {
             JSONObject sunny = st.optJSONObject("sunny");
             if (s.optBoolean("alert_sunny") && !today.equals(Core.str(sunny, k))) {
                 double lo = s.optDouble("nice_min_f", 65), hi = s.optDouble("nice_max_f", 85);
-                if (s.optBoolean("metric")) {
+                if (unit.equals("°C")) {
                     lo = (lo - 32) * 5 / 9;
                     hi = (hi - 32) * 5 / 9;
                 }
@@ -217,22 +311,37 @@ public class Checker extends JobService {
                     && lo <= n.optInt("temp") && n.optInt("temp") <= hi && dry && hour >= 8 && hour <= 18) {
                     tell.add(new String[]{"Nice day at " + name, "It's nice outside at " + name + ": "
                         + Core.str(n, "text") + " and " + n.optInt("temp") + unit + ". No rain expected soon.", ""});
+                    told++;
                     Core.put(sunny, k, today);
                 }
             }
         }
-        // Traffic on watched routes.
+        // Traffic on watched routes. Only what this check found is kept: a
+        // route that wasn't checked says nothing about its traffic.
+        List<String> roads = new ArrayList<>();
+        synchronized (TRAFFIC) {
+            TRAFFIC.clear();
+        }
         for (Map.Entry<String, Object[]> e : routes.entrySet()) {
             String rname = e.getKey();
-            JSONObject res = (JSONObject) e.getValue()[1];
-            if (res == null) {
-                TRAFFIC.put(rname, "Couldn't check: " + e.getValue()[2]);
+            Core.Route res = (Core.Route) e.getValue()[1];
+            String err = (String) e.getValue()[2];
+            if (res != null && err == null && res.normal == null) err = "Google sent no usual travel time to compare with";
+            if (err != null || res == null) {
+                synchronized (TRAFFIC) {
+                    TRAFFIC.put(rname, "Couldn't check: " + err);
+                }
+                noTraffic.add(new String[]{rname, err == null ? "No answer" : err});
                 continue;
             }
-            long dur = res.optLong("duration");
-            long delay = Math.max(0, dur - (Core.has(res, "normal") ? res.optLong("normal") : dur));
-            TRAFFIC.put(rname, Core.fmtDuration(dur) + " now"
-                + (delay >= 60 ? ", " + Core.fmtDuration(delay) + " slower than usual" : ", traffic is normal"));
+            long dur = res.duration;
+            long delay = Math.max(0, dur - res.normal);
+            String line = Core.fmtDuration(dur) + " now"
+                + (delay >= 60 ? ", " + Core.fmtDuration(delay) + " slower than usual" : ", traffic is normal");
+            synchronized (TRAFFIC) {
+                TRAFFIC.put(rname, line);
+            }
+            roads.add(rname + ": " + line + ".");
             JSONObject traffic = st.optJSONObject("traffic");
             JSONObject t = traffic.optJSONObject(rname);
             if (t == null) {
@@ -241,27 +350,225 @@ public class Checker extends JobService {
             }
             if (delay >= s.optInt("traffic_minutes", 10) * 60L) {
                 if (now - t.optLong("at") > 45 * 60 || delay > t.optLong("delay") + 600) {
-                    String summary = Core.str(res, "summary");
                     tell.add(new String[]{"Traffic on " + rname, "The drive is " + Core.fmtDuration(delay)
                         + " slower than usual. It takes " + Core.fmtDuration(dur) + " now"
-                        + (summary.isEmpty() ? "" : ", via " + summary) + ".", delay >= 20 * 60 ? "1" : ""});
+                        + (res.summary.isEmpty() ? "" : ", via " + res.summary) + ".", delay >= 20 * 60 ? "1" : ""});
+                    told++;
                     Core.put(t, "at", now, "delay", delay);
                 }
             } else if (delay < 300) {
                 Core.put(t, "at", 0, "delay", 0);
             }
         }
+        // What couldn't be checked, in plain sentences. When nothing at all
+        // worked, one sentence says so.
+        List<String> bad = new ArrayList<>();
+        if (nothing && !noWeather.isEmpty()) {
+            String who = places.size() > 1 ? "any place" : noWeather.get(0)[0];
+            bad.add("Couldn't check " + who + ". " + noWeather.get(0)[1].replaceAll("\\.+$", "") + ".");
+        } else {
+            bad.addAll(Core.couldnt("get the weather for", noWeather));
+            bad.addAll(Core.couldnt("check the weather alerts for", noAlerts));
+        }
+        bad.addAll(Core.couldnt("check the traffic on", noTraffic));
+        // The watcher says so itself, once, when checks have been failing
+        // for half an hour, and once more when they work again. Its silence
+        // must not be taken to mean there is nothing to tell.
+        if (!bad.isEmpty()) {
+            long since = st.optLong("trouble_since", 0);
+            if (since == 0) {
+                since = now;
+                Core.put(st, "trouble_since", now);
+            }
+            if (!manual && !st.optBoolean("trouble_told") && now - since >= 30 * 60) {
+                tell.add(new String[]{"Talking Maps: some checks are failing",
+                    "Since " + Core.fmtClock(since) + ": " + Core.join(" ", bad), ""});
+                Core.put(st, "trouble_told", true);
+            }
+        } else {
+            if (st.optBoolean("trouble_told") && !manual)
+                tell.add(new String[]{"Talking Maps can check again", "The checks that were failing work again.", ""});
+            Core.put(st, "trouble_since", 0, "trouble_told", false);
+        }
+        tellAll(c, s, st, tell);
+        if (!manual) return "";
+        String count = told + " new alert" + (told == 1 ? "" : "s") + ".";
+        // The traffic is said as well, or why it wasn't checked.
+        if (!Core.list(s.optJSONArray("routes")).isEmpty()) {
+            if (Core.key(s).isEmpty()) roads = java.util.Collections.singletonList("Traffic wasn't checked. It needs a Google key.");
+            else if (!s.optBoolean("alert_traffic")) roads = java.util.Collections.singletonList("Traffic wasn't checked. Traffic alerts are turned off.");
+        }
+        List<String> say = new ArrayList<>();
+        if (bad.isEmpty()) {
+            say.add("Checked every place. " + count);
+        } else {
+            // Never "checked every place" when that isn't so.
+            say.addAll(bad);
+            if (!nothing) say.add("Otherwise, " + count);
+        }
+        say.addAll(roads);
+        return Core.join(" ", say);
+    }
+
+    /** Keep things told in the history, then show and speak them. st is
+     *  saved here. */
+    private static void tellAll(Context c, JSONObject s, JSONObject st, List<String[]> tell) {
         String when = java.time.LocalDateTime.now().format(
             java.time.format.DateTimeFormatter.ofPattern("EEEE h:mm a", java.util.Locale.US));
         for (String[] m : tell) st.optJSONArray("history").put(Core.o("when", when, "title", m[0], "body", m[1]));
         Store.saveState(c, st);
         for (String[] m : tell) notify(c, s, m[0], m[1], !m[2].isEmpty());
-        if (s.optBoolean("speak_alerts") && !tell.isEmpty()) {
-            List<String> say = new ArrayList<>();
-            for (String[] m : tell) say.add(m[0] + ". " + m[1]);
-            speak(c, say);
+    }
+
+    private static void speakAll(Context c, JSONObject s, List<String[]> tell) {
+        if (!s.optBoolean("speak_alerts") || tell.isEmpty()) return;
+        List<String> say = new ArrayList<>();
+        for (String[] m : tell) say.add(m[0] + ". " + m[1]);
+        speak(c, say);
+    }
+
+    // ----- planned trips -----
+
+    private static boolean needsRefresh(JSONObject s, JSONObject t) {
+        return !Core.key(s).isEmpty() && "DRIVE".equals(Core.str(t, "mode"));
+    }
+
+    /** Set the alarm for the next thing a planned trip needs: a reminder 10
+     *  minutes before it's time to leave, one when it is, and tidying up
+     *  once the trip is over. */
+    static void scheduleTrips(Context c) {
+        AlarmManager am = c.getSystemService(AlarmManager.class);
+        PendingIntent pi = PendingIntent.getBroadcast(c, TRIP_ALARM, new Intent(c, TripAlarm.class),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        JSONObject told = Store.state(c).optJSONObject("trips_told");
+        long next = Long.MAX_VALUE, now = System.currentTimeMillis() / 1000;
+        for (JSONObject t : Core.list(Store.trips(c))) {
+            JSONObject k = told.optJSONObject(Core.str(t, "id"));
+            long leave = t.optLong("leave");
+            if (k == null || !k.optBoolean("soon")) next = Math.min(next, leave - 10 * 60);
+            if (k == null || !k.optBoolean("now")) next = Math.min(next, leave);
+            next = Math.min(next, t.optLong("arrive") + 1);
         }
-        return tell.size();
+        if (next == Long.MAX_VALUE) {
+            am.cancel(pi);
+            return;
+        }
+        long atMs = Math.max(next, now + 5) * 1000;
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+            else
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+        } catch (SecurityException e) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, pi);
+        }
+    }
+
+    /** Planned trips: a reminder 10 minutes before it's time to leave, and
+     *  another when it is. refresh: with a Google key, driving trips are
+     *  checked against traffic 45 minutes ahead, and the time to leave is
+     *  moved to fit. Returns the things told, to be spoken. */
+    static List<String[]> checkTrips(Context c, boolean refresh) {
+        JSONObject s = Store.settings(c);
+        long now = System.currentTimeMillis() / 1000;
+        // Google is asked first, away from the saved lists.
+        Map<String, Long> fresh = new HashMap<>();
+        Set<String> asked = new HashSet<>();
+        JSONObject told0 = Store.state(c).optJSONObject("trips_told");
+        for (JSONObject t : Core.list(Store.trips(c))) {
+            String id = Core.str(t, "id");
+            JSONObject k = told0.optJSONObject(id);
+            long leave = t.optLong("leave");
+            if (refresh && needsRefresh(s, t) && (k == null || !k.optBoolean("fresh"))
+                && now >= leave - 45 * 60 && now < t.optLong("arrive")) {
+                asked.add(id);
+                try {
+                    Core.Route r = Core.googleRoute(Core.key(s), t.optJSONObject("from"), t.optJSONObject("to"), "DRIVE",
+                        s.optBoolean("metric"), Core.avoid(s), Math.max(now, leave), false);
+                    fresh.put(id, r.duration);
+                } catch (Exception ignored) {
+                    // The plan stays as it was.
+                }
+            }
+        }
+        List<String[]> tell = new ArrayList<>();
+        synchronized (Store.class) {
+            JSONObject st = Store.state(c);
+            JSONObject told = st.optJSONObject("trips_told");
+            JSONArray keep = new JSONArray();
+            Set<String> ids = new HashSet<>();
+            boolean changed = false;
+            for (JSONObject t : Core.list(Store.trips(c))) {
+                String id = Core.str(t, "id");
+                long arrive = t.optLong("arrive");
+                if (now > arrive) {
+                    changed = true;
+                    continue;
+                }
+                JSONObject k = told.optJSONObject(id);
+                if (k == null) {
+                    k = Core.o("fresh", false, "soon", false, "now", false);
+                    Core.put(told, id, k);
+                }
+                if (asked.contains(id)) {
+                    Core.put(k, "fresh", true);
+                    if (fresh.containsKey(id)) {
+                        long secs = fresh.get(id);
+                        Core.put(t, "secs", secs, "leave", arrive - secs - Core.LEAVE_EARLY);
+                        changed = true;
+                    }
+                }
+                long leave = t.optLong("leave"), secs = t.optLong("secs");
+                String to = Core.str(t.optJSONObject("to"), "address");
+                String name = Core.str(t, "name");
+                if (!k.optBoolean("soon") && leave - 10 * 60 <= now && now < leave) {
+                    Core.put(k, "soon", true);
+                    tell.add(new String[]{"Leave soon: " + name, "Leave by " + Core.fmtClock(leave) + " to get to " + to
+                        + " by " + Core.fmtClock(arrive) + ". The trip takes about " + Core.fmtDuration(secs) + ".", ""});
+                } else if (!k.optBoolean("now") && now >= leave) {
+                    Core.put(k, "now", true, "soon", true);
+                    String body = now - leave < 5 * 60
+                        ? "Time to leave for " + to + ", to get there by " + Core.fmtClock(arrive) + "."
+                        : "You're running late for " + to + ". Leaving now, you'll get there about "
+                            + Core.fmtClock(now + secs) + ", and you wanted to be there by " + Core.fmtClock(arrive) + ".";
+                    tell.add(new String[]{"Time to leave: " + name, body, "1"});
+                }
+                keep.put(t);
+                ids.add(id);
+            }
+            List<String> gone = new ArrayList<>();
+            for (Iterator<String> it = told.keys(); it.hasNext(); ) {
+                String id = it.next();
+                if (!ids.contains(id)) gone.add(id);
+            }
+            for (String id : gone) told.remove(id);
+            if (changed) Store.saveTrips(c, keep);
+            tellAll(c, s, st, tell);
+        }
+        return tell;
+    }
+
+    /** The alarm for planned trips. */
+    public static class TripAlarm extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context ctx, Intent intent) {
+            Context c = ctx.getApplicationContext();
+            PendingResult done = goAsync();
+            new Thread(() -> {
+                List<String[]> tell = new ArrayList<>();
+                try {
+                    tell = checkTrips(c, false);
+                } catch (Exception ignored) {
+                } finally {
+                    scheduleTrips(c);
+                    done.finish();
+                }
+                // The notification is already up; the voice comes after.
+                try {
+                    speakAll(c, Store.settings(c), tell);
+                } catch (Exception ignored) { }
+            }).start();
+        }
     }
 
     // ----- telling you -----
@@ -269,9 +576,9 @@ public class Checker extends JobService {
     static void channels(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         NotificationChannel a = new NotificationChannel("alerts", "Weather, rain and traffic", NotificationManager.IMPORTANCE_DEFAULT);
-        a.setDescription("Rain coming, nice days, traffic on routes you watch, and weather alerts.");
-        NotificationChannel u = new NotificationChannel("urgent", "Severe weather and bad traffic", NotificationManager.IMPORTANCE_HIGH);
-        u.setDescription("Severe or extreme weather alerts, and traffic 20 minutes or more slower than usual.");
+        a.setDescription("Rain or snow coming, nice days, traffic on routes you watch, reminders to leave, and weather alerts.");
+        NotificationChannel u = new NotificationChannel("urgent", "Severe weather, bad traffic and time to leave", NotificationManager.IMPORTANCE_HIGH);
+        u.setDescription("Severe or extreme weather alerts, traffic 20 minutes or more slower than usual, and time to leave for a planned trip.");
         nm.createNotificationChannel(a);
         nm.createNotificationChannel(u);
     }
@@ -330,8 +637,9 @@ public class Checker extends JobService {
         }
     }
 
-    /** Starts the background checks again after the phone restarts. */
-    public static class Boot extends android.content.BroadcastReceiver {
+    /** Starts the background checks and trip reminders again after the
+     *  phone restarts, or Talking Maps is updated. */
+    public static class Boot extends BroadcastReceiver {
         @Override
         public void onReceive(Context c, Intent i) {
             schedule(c);

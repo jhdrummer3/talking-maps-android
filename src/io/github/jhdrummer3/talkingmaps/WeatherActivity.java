@@ -27,7 +27,6 @@ public class WeatherActivity extends Screen {
         load(false);
     }
 
-    @SuppressWarnings("unchecked")
     private void load(boolean always) {
         JSONObject p = place();
         if (p == null) {
@@ -36,21 +35,31 @@ public class WeatherActivity extends Screen {
             lines(out, l);
             return;
         }
-        Object[] c = cached(p);
-        if (c != null && !always) {
-            lines(out, Core.weatherLines(s, p, (JSONObject) c[0], (List<JSONObject>) c[1]));
-            focusFirst(out);
-            if (System.currentTimeMillis() / 1000 - (Long) c[2] < 600) return;
+        Core.Weather c = cached(p);
+        boolean shown = c != null && c.weather != null;
+        if (shown) {
+            lines(out, Core.weatherLines(s, p, c));
+            if (!always) focusFirst(out);
+            if (!always && fresh(c)) return;
+        } else {
+            List<String> l = new ArrayList<>();
+            l.add("Getting the weather for " + Core.str(p, "name") + "...");
+            lines(out, l);
         }
         say("Getting the weather for " + Core.str(p, "name") + "...");
-        loadWeather(p, (got, err) -> {
-            if (err != null) {
-                say("Couldn't get the weather. " + Core.why(err));
+        loadWeather(p, got -> {
+            if (got.weather == null) {
+                List<String> l = new ArrayList<>();
+                l.add("Couldn't get the weather for " + Core.str(p, "name") + ". " + got.weatherError);
+                lines(out, l);
+                say(l.get(0));
                 return;
             }
-            lines(out, Core.weatherLines(s, p, (JSONObject) got[0], (List<JSONObject>) got[1]));
-            say("Weather updated.");
-            focusFirst(out);
+            // The lines are written over in place, so someone already
+            // reading them keeps their spot.
+            lines(out, Core.weatherLines(s, p, got));
+            say(got.weatherError.isEmpty() ? "Weather updated." : "Couldn't update the weather. " + got.weatherError);
+            if (!shown || always) focusFirst(out);
         });
     }
 }

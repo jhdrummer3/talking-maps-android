@@ -217,8 +217,7 @@ public abstract class Screen extends Activity {
         sw.setMinHeight(dp(56));
         sw.setChecked(s.optBoolean(key));
         sw.setOnCheckedChangeListener((v, on) -> {
-            Core.put(s, key, on);
-            Store.save(this, s);
+            Store.set(this, s, key, on);
             Checker.schedule(this);
         });
         body.addView(sw);
@@ -232,16 +231,23 @@ public abstract class Screen extends Activity {
         return g;
     }
 
-    /** Fill a group with lines of text, one per item for TalkBack. */
+    /** Fill a group with lines of text, one per item for TalkBack. The
+     *  lines already there are written over rather than taken away, so
+     *  someone reading them with TalkBack stays on the line they were on
+     *  when new weather comes in. */
     void lines(LinearLayout g, List<String> lines) {
-        g.removeAllViews();
-        for (String line : lines) {
-            if (line.isEmpty()) continue;
-            TextView t = text(g, line);
-            if (line.endsWith(":") && line.length() < 60 && Build.VERSION.SDK_INT >= 28) {
-                t.setTypeface(Typeface.DEFAULT_BOLD);
-                t.setAccessibilityHeading(true);
-            }
+        List<String> keep = new java.util.ArrayList<>();
+        for (String line : lines) if (!line.isEmpty()) keep.add(line);
+        for (int i = g.getChildCount() - 1; i >= 0; i--)
+            if (!(g.getChildAt(i) instanceof TextView) || g.getChildAt(i) instanceof Button) g.removeViewAt(i);
+        while (g.getChildCount() > keep.size()) g.removeViewAt(g.getChildCount() - 1);
+        for (int i = 0; i < keep.size(); i++) {
+            String line = keep.get(i);
+            TextView t = i < g.getChildCount() ? (TextView) g.getChildAt(i) : text(g, line);
+            if (!line.contentEquals(t.getText())) t.setText(line);
+            boolean head = line.endsWith(":") && line.length() < 60;
+            t.setTypeface(head ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            if (Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(head);
         }
     }
 
@@ -472,29 +478,30 @@ public abstract class Screen extends Activity {
     }
 
     /** Get the weather and alerts for a place, and keep them. done gets
-     *  {weather, alerts} or an error. */
-    void loadWeather(JSONObject p, BiConsumer<Object[], Throwable> done) {
+     *  what is now known about the place. The weather and the alerts are
+     *  asked for separately, so that one failing never hides the other.
+     *  An answer for a place that is no longer the chosen one is dropped:
+     *  it must never be shown under the name of the place chosen now. */
+    void loadWeather(JSONObject p, java.util.function.Consumer<Core.Weather> done) {
         JSONObject st = s;
-        run(() -> {
-            JSONObject w = Core.getWeather(st, p.optDouble("lat"), p.optDouble("lon"));
-            List<JSONObject> a = null;
-            try {
-                a = Core.getAlerts(st, p);
-            } catch (Core.NetError e) {
-                a = null;
+        String k = Core.placeKey(p);
+        run(() -> Checker.keep(k, Core.fetchAll(st, p, true)), (got, err) -> {
+            JSONObject now = place();
+            if (now == null || !Core.placeKey(now).equals(k)) return;
+            if (got == null) {
+                got = new Core.Weather();
+                got.weatherError = Core.why(err);
             }
-            Object[] got = {w, a, System.currentTimeMillis() / 1000};
-            synchronized (Checker.CACHE) {
-                Checker.CACHE.put(Core.placeKey(p), got);
-            }
-            return got;
-        }, done);
+            done.accept(got);
+        });
     }
 
-    static Object[] cached(JSONObject p) {
-        if (p == null) return null;
-        synchronized (Checker.CACHE) {
-            return Checker.CACHE.get(Core.placeKey(p));
-        }
+    static Core.Weather cached(JSONObject p) {
+        return Checker.cached(p);
+    }
+
+    /** Whether what is known about a place is less than ten minutes old. */
+    static boolean fresh(Core.Weather got) {
+        return got != null && System.currentTimeMillis() / 1000 - got.when < 600;
     }
 }
