@@ -63,6 +63,18 @@ public class HelpActivity extends Screen {
             + "a few seconds after the directions appear, and only for trips under 150 miles.",
         "Share trip: sends where you're going, when you'll get there and a map link, by text message, email or any "
             + "app you choose.",
+        "Sound effects:",
+        "Short sounds tell you what happened before the voice does: a soft tick when a search starts, a rising "
+            + "chime when something is found, one low note when nothing is, and a falling buzz when something goes "
+            + "wrong. Three rising notes mean a place is saved, two falling notes that something is removed, and a "
+            + "ding-ding that directions are ready.",
+        "On Explore the map, each move is a footstep: east is heard in your right ear and west in your left, north "
+            + "is higher and south lower. A sweep up or down means you zoomed in or out, and a dull thud that you "
+            + "can't go further.",
+        "Alerts have their own sounds: a pulsing siren for severe weather, water drops for rain or snow, a bright "
+            + "chime for a nice day, horn honks for traffic, and four rising notes when it's time to leave.",
+        "In Settings, under Sound effects, turn them off or choose Quiet, Medium or Loud. Hear every sound plays "
+            + "each one with what it means.",
         "Where the information comes from:",
         "Without a Google key: OpenStreetMap, Open-Meteo weather, and US National Weather Service alerts. "
             + "With a Google key, added in Settings: Google's maps, places, directions and weather. "

@@ -26,7 +26,8 @@ final class Store {
             "nice_min_f", 65, "nice_max_f", 85, "traffic_minutes", 10,
             "speak_alerts", true, "notify", true, "keep_watching", true, "help_at_start", false,
             "places", new JSONArray(), "current", 0, "routes", new JSONArray(),
-            "avoid_tolls", false, "avoid_highways", false, "avoid_ferries", false);
+            "avoid_tolls", false, "avoid_highways", false, "avoid_ferries", false,
+            "sounds", true, "sound_volume", 1);
     }
 
     private static SharedPreferences prefs(Context c) {

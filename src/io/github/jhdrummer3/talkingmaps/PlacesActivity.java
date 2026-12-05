@@ -33,7 +33,7 @@ public class PlacesActivity extends Screen {
             results = new ArrayList<>();
             results.add(p);
             showFound();
-            say("Found you: " + Core.str(p, "address") + ". " + Core.str(p, "how"));
+            say("Found you: " + Core.str(p, "address") + ". " + Core.str(p, "how"), Sounds.DONE);
         }));
         found = group();
         heading("Saved places");
@@ -47,16 +47,16 @@ public class PlacesActivity extends Screen {
             say("Type an address, a city and state, or a zip code first.");
             return;
         }
-        say("Looking for " + q + "...");
+        say("Looking for " + q + "...", Sounds.WORKING);
         run(() -> Core.geocode(s, q), (got, err) -> {
             if (err != null) {
-                say(Core.why(err));
+                say(Core.why(err), Sounds.ERROR);
                 return;
             }
             results = got;
             showFound();
             say(got.isEmpty() ? "Nothing found for " + q + ". Try adding the city and state."
-                : got.size() + " found. Pick one to save it.");
+                : got.size() + " found. Pick one to save it.", got.isEmpty() ? Sounds.NONE : Sounds.DONE);
         });
     }
 
@@ -91,7 +91,7 @@ public class PlacesActivity extends Screen {
             showSaved();
             say("Saved " + used + "."
                 + (used.equals(name) ? "" : " " + name + " is already a saved place, so this one is called " + used + ".")
-                + " It's now the place you're looking at, and it will get weather alerts.");
+                + " It's now the place you're looking at, and it will get weather alerts.", Sounds.SAVED);
         });
     }
 
@@ -126,7 +126,7 @@ public class PlacesActivity extends Screen {
                     // When the chosen place is the one removed, say which
                     // place is chosen now.
                     say("Removed " + Core.str(p, "name") + "."
-                        + (wasChosen && now != null ? " " + Core.str(now, "name") + " is the place you're looking at now." : ""));
+                        + (wasChosen && now != null ? " " + Core.str(now, "name") + " is the place you're looking at now." : ""), Sounds.REMOVED);
                 }
             });
         });

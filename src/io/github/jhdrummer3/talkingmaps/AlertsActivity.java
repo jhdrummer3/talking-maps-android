@@ -33,7 +33,7 @@ public class AlertsActivity extends Screen {
             Core.put(st, "history", new JSONArray());
             Store.saveState(this, st);
             showHistory();
-            say("History cleared.");
+            say("History cleared.", Sounds.REMOVED);
         });
         load();
         showHistory();
@@ -80,11 +80,11 @@ public class AlertsActivity extends Screen {
     }
 
     private void checkNow() {
-        say("Checking every place...");
+        say("Checking every place...", Sounds.WORKING);
         run(() -> Checker.checkAll(getApplicationContext(), true), (said, err) -> {
-            if (err != null) say("Checking failed: " + Core.why(err));
+            if (err != null) say("Checking failed: " + Core.why(err), Sounds.ERROR);
             else if (said == null) say("A check is already running. Try again in a minute.");
-            else say(said);
+            else say(said, Sounds.DONE);
             load();
             showHistory();
         });

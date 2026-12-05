@@ -417,7 +417,19 @@ public class Checker extends JobService {
             java.time.format.DateTimeFormatter.ofPattern("EEEE h:mm a", java.util.Locale.US));
         for (String[] m : tell) st.optJSONArray("history").put(Core.o("when", when, "title", m[0], "body", m[1]));
         Store.saveState(c, st);
+        for (String[] m : tell) Sounds.play(c, s, alertSound(m[0], !m[2].isEmpty()));
         for (String[] m : tell) notify(c, s, m[0], m[1], !m[2].isEmpty());
+    }
+
+    /** The sound effect for an alert, from its title. */
+    static int alertSound(String title, boolean urgent) {
+        if (title.startsWith("Weather alert")) return Sounds.SEVERE;
+        if (title.startsWith("Leave soon") || title.startsWith("Time to leave")) return Sounds.LEAVE;
+        if (title.startsWith("Traffic on")) return Sounds.TRAFFIC;
+        if (title.startsWith("Nice day")) return Sounds.SUNNY;
+        if (title.startsWith("Talking Maps: some checks are failing")) return Sounds.ERROR;
+        if (title.startsWith("Talking Maps can check again")) return Sounds.DONE;
+        return urgent ? Sounds.SEVERE : Sounds.RAIN;
     }
 
     private static void speakAll(Context c, JSONObject s, List<String[]> tell) {

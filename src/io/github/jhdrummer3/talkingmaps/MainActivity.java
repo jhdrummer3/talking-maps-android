@@ -105,13 +105,13 @@ public class MainActivity extends Screen {
         Core.Weather c = cached(p);
         summary.setText(Core.weatherSummary(s, p, c));
         if (!always && fresh(c)) return;
-        if (always) say("Getting the weather...");
+        if (always) say("Getting the weather...", Sounds.WORKING);
         loadWeather(p, got -> {
             String text = Core.weatherSummary(s, p, got);
             summary.setText(text);
             // A failure is always said. The weather itself is said when it
             // was asked for.
-            if (always || got.weather == null) say(text);
+            if (always || got.weather == null) say(text, got.weather == null ? Sounds.ERROR : Sounds.DONE);
         });
     }
 }

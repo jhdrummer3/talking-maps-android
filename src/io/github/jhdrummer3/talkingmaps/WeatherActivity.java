@@ -46,7 +46,7 @@ public class WeatherActivity extends Screen {
             l.add("Getting the weather for " + Core.str(p, "name") + "...");
             lines(out, l);
         }
-        say("Getting the weather for " + Core.str(p, "name") + "...");
+        say("Getting the weather for " + Core.str(p, "name") + "...", Sounds.WORKING);
         loadWeather(p, got -> {
             if (got.weather == null) {
                 List<String> l = new ArrayList<>();
@@ -58,7 +58,8 @@ public class WeatherActivity extends Screen {
             // The lines are written over in place, so someone already
             // reading them keeps their spot.
             lines(out, Core.weatherLines(s, p, got));
-            say(got.weatherError.isEmpty() ? "Weather updated." : "Couldn't update the weather. " + got.weatherError);
+            say(got.weatherError.isEmpty() ? "Weather updated." : "Couldn't update the weather. " + got.weatherError,
+                got.weatherError.isEmpty() ? Sounds.DONE : Sounds.ERROR);
             if (!shown || always) focusFirst(out);
         });
     }

@@ -1,5 +1,5 @@
 // Talking Maps for Android: units, the kinds of alerts, how you're told,
-// and the optional Google key.
+// sound effects, and the optional Google key.
 //
 // Copyright (C) 2026 Josh. GPL-3.0-or-later.
 
@@ -69,6 +69,35 @@ public class SettingsActivity extends Screen {
         button("Notification settings for Talking Maps", () -> startActivity(
             new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName())));
+        heading("Sound effects");
+        text("Short sounds tell you what happened before the voice does. On the map, "
+            + "east is heard in your right ear and west in your left; north is higher and south lower.");
+        toggle("Sound effects", "sounds");
+        Spinner vol = spinner("Sound effect volume", Sounds.VOLUMES, s.optInt("sound_volume", 1));
+        vol.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                if (s.optInt("sound_volume", 1) == pos) return;
+                Store.set(SettingsActivity.this, s, "sound_volume", pos);
+                Sounds.play(SettingsActivity.this, s, Sounds.DONE);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
+        heading("Hear every sound");
+        text("Choose one to hear it. Each one plays even when sound effects are off.");
+        for (int sound : Sounds.ALL) {
+            String meaning = Sounds.meaning(sound);
+            button(meaning, () -> {
+                Sounds.play(this, Core.put(Core.o(), "sounds", true, "sound_volume", s.optInt("sound_volume", 1)), sound);
+                say(meaning + ".");
+            });
+        }
+        button("A step east, in your right ear", () -> demoStep(1, 0));
+        button("A step west, in your left ear", () -> demoStep(-1, 0));
+        button("A step north, higher", () -> demoStep(0, -1));
+        button("A step south, lower", () -> demoStep(0, 1));
         heading("Google key (optional)");
         text("Without a key, Talking Maps uses free services: OpenStreetMap, Open-Meteo and the "
             + "US National Weather Service. A Google Maps Platform key adds bus and train directions, "
@@ -77,6 +106,10 @@ public class SettingsActivity extends Screen {
         key = field("Google API key", "Paste your key here", false, null);
         key.setText(Core.key(s));
         button("Save and test the key", this::saveKey);
+    }
+
+    private void demoStep(int dx, int dy) {
+        Sounds.move(this, Core.put(Core.o(), "sounds", true, "sound_volume", s.optInt("sound_volume", 1)), dx, dy);
     }
 
     private void saveKey() {

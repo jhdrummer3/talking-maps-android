@@ -291,6 +291,12 @@ public abstract class Screen extends Activity {
         status.setText(text);
     }
 
+    /** Say something, with a sound effect that tells what kind of news it is. */
+    void say(String text, int sound) {
+        Sounds.play(this, s, sound);
+        say(text);
+    }
+
     void choose(String title, String[] items, IntConsumer onPick) {
         new AlertDialog.Builder(this).setTitle(title)
             .setItems(items, (d, which) -> onPick.accept(which))

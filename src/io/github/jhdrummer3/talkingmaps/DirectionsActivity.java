@@ -82,10 +82,11 @@ public class DirectionsActivity extends Screen {
         button("Watch this route", this::watch);
         routes = group();
         button("Check traffic now", () -> {
-            say("Checking traffic...");
+            say("Checking traffic...", Sounds.WORKING);
             run(() -> Checker.checkAll(getApplicationContext(), true), (said, e) -> {
                 showRoutes();
-                say(e != null ? Core.why(e) : said == null ? "A check is already running. Try again in a minute." : said);
+                say(e != null ? Core.why(e) : said == null ? "A check is already running. Try again in a minute." : said,
+                    e != null ? Sounds.ERROR : Sounds.DONE);
             });
         });
         showRoutes();
@@ -154,7 +155,7 @@ public class DirectionsActivity extends Screen {
                 return;
             }
         }
-        say("Getting directions to " + to + "...");
+        say("Getting directions to " + to + "...", Sounds.WORKING);
         JSONObject fp = fromPick, tp = toPick;
         LocalDateTime arriveAt = arrive;
         java.io.File cache = getCacheDir();
@@ -206,7 +207,7 @@ public class DirectionsActivity extends Screen {
                 List<String> l = new ArrayList<>();
                 l.add("Couldn't get directions. " + Core.why(err));
                 lines(out, l);
-                say(Core.why(err));
+                say(Core.why(err), Sounds.ERROR);
                 return;
             }
             lastA = (JSONObject) res[0];
@@ -218,14 +219,14 @@ public class DirectionsActivity extends Screen {
             if (trip == null) {
                 @SuppressWarnings("unchecked") List<String> l = (List<String>) res[2];
                 lines(out, l);
-                say(l.get(0) + " Swipe right to read more.");
+                say(l.get(0) + " Swipe right to read more.", Sounds.ROUTE);
                 focusFirst(out);
                 return;
             }
             List<String> l = Core.routeLines(s, trip);
             lines(out, l);
             int n = trip.routes.size();
-            say(l.get(0) + (n > 1 ? " " + n + " route choices." : "") + " Swipe right to read the steps.");
+            say(l.get(0) + (n > 1 ? " " + n + " route choices." : "") + " Swipe right to read the steps.", Sounds.ROUTE);
             focusFirst(out);
             lookAhead(trip, 0);
         });
@@ -341,7 +342,7 @@ public class DirectionsActivity extends Screen {
             told += s.optBoolean("speak_alerts")
                 ? " Notifications are off for Talking Maps, so the reminders will only be spoken."
                 : " Notifications are off for Talking Maps, so you won't see the reminders. Turn them on in Settings.";
-        say(told);
+        say(told, Sounds.SAVED);
     }
 
     private void showTrips() {
@@ -364,7 +365,7 @@ public class DirectionsActivity extends Screen {
                 }
                 Checker.schedule(this);
                 showTrips();
-                say("Canceled " + Core.str(t, "name") + ".");
+                say("Canceled " + Core.str(t, "name") + ".", Sounds.REMOVED);
             });
         });
     }
@@ -382,7 +383,7 @@ public class DirectionsActivity extends Screen {
         String m = Core.MODE_CODES[Math.max(0, mode.getSelectedItemPosition())];
         JSONObject tp = toPick;
         run(() -> resolve(to, tp, place()), (b, err) -> {
-            if (err != null) say(Core.why(err));
+            if (err != null) say(Core.why(err), Sounds.ERROR);
             else openInMaps(b.optDouble("lat"), b.optDouble("lon"), Core.str(b, "address"), m);
         });
     }
@@ -403,7 +404,7 @@ public class DirectionsActivity extends Screen {
         showRoutes();
         say(Core.key(s).isEmpty()
             ? "Watching " + name + ". Traffic alerts need a Google key; add one in Settings."
-            : "Watching " + name + " for traffic.");
+            : "Watching " + name + " for traffic.", Sounds.SAVED);
     }
 
     private static JSONObject keepOf(JSONObject p) {
@@ -428,7 +429,7 @@ public class DirectionsActivity extends Screen {
                 Store.set(this, s, "routes", keep);
                 Checker.schedule(this);
                 showRoutes();
-                say("Stopped watching " + Core.str(r, "name") + ".");
+                say("Stopped watching " + Core.str(r, "name") + ".", Sounds.REMOVED);
             });
         });
     }

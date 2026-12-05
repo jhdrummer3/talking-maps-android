@@ -37,6 +37,23 @@ What it does (the same as Talking Maps on Sona)
 - Directions: driving, walking, bicycling, bus and train (with a
   Google key), and a flying estimate with nearby airports.
 
+New in version 1.2 (December 2026): sound effects
+- Short sounds tell you what happened before the voice does: a soft
+  tick when a search starts, a rising chime when something is found,
+  one low note when nothing is, a falling buzz for an error, three
+  rising notes when a place is saved, two falling notes when something
+  is removed, and a ding-ding when directions are ready.
+- Explore the map: each move is a footstep, heard in your right ear
+  for east and your left ear for west, higher for north and lower for
+  south. Zooming sweeps up or down; a dull thud means you can't go
+  further.
+- Alerts have their own sounds: a pulsing siren for severe weather,
+  water drops for rain or snow, a bright chime for a nice day, horn
+  honks for traffic, and four rising notes when it's time to leave.
+- The sounds play alongside TalkBack's speech, not instead of it.
+- Settings, Sound effects: turn them off, choose Quiet, Medium or
+  Loud, and "Hear every sound" plays each one with what it means.
+
 New in version 1.1 (December 2026), the same as Talking Maps 1.1 on Sona
 - Trips like the Waze app: Arrive by (type 5:30 PM, tomorrow 8 AM or
   Friday 9 AM, and hear when to leave), Remind me when to leave (a

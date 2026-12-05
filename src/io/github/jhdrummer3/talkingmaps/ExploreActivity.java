@@ -48,7 +48,7 @@ public class ExploreActivity extends Screen {
             zoom = 17;
             where = Core.str(p, "address");
             describe();
-            say("You are near " + where + ".");
+            say("You are near " + where + ".", Sounds.DONE);
         }));
         button("Open here in Google Maps", () -> openInMaps(lat, lon, where, null));
         JSONObject p = place();
@@ -68,7 +68,7 @@ public class ExploreActivity extends Screen {
     private void home() {
         JSONObject p = place();
         if (p == null) {
-            say("No place saved yet.");
+            say("No place saved yet.", Sounds.NONE);
             return;
         }
         lat = p.optDouble("lat");
@@ -76,12 +76,12 @@ public class ExploreActivity extends Screen {
         zoom = 15;
         where = Core.str(p, "address");
         describe();
-        say("At " + Core.str(p, "name") + ", " + where + ".");
+        say("At " + Core.str(p, "name") + ", " + where + ".", Sounds.DONE);
     }
 
     private void move(int dx, int dy) {
         if (Double.isNaN(lat) || (lat == 0 && lon == 0)) {
-            say("Go to a place first.");
+            say("Go to a place first.", Sounds.EDGE);
             return;
         }
         double step = stepMeters();
@@ -91,6 +91,7 @@ public class ExploreActivity extends Screen {
         // the map runs off the edge of the world at the date line.
         lon = ((lon + 180) % 360 + 360) % 360 - 180;
         where = "";   // the address known so far was for the old spot
+        Sounds.move(this, s, dx, dy);
         String dir = dy < 0 ? "North" : dy > 0 ? "South" : dx > 0 ? "East" : "West";
         say(dir + ", " + Core.fmtMeters(step, s.optBoolean("metric")) + ". Finding what's here...");
         whatsHere(true);
@@ -99,11 +100,12 @@ public class ExploreActivity extends Screen {
     private void zoomBy(int d) {
         int z = Math.max(3, Math.min(19, zoom + d));
         if (z == zoom) {
-            say("Can't zoom further.");
+            say("Can't zoom further.", Sounds.EDGE);
             return;
         }
         zoom = z;
         describe();
+        Sounds.play(this, s, d > 0 ? Sounds.ZOOM_IN : Sounds.ZOOM_OUT);
         say("Each move is now about " + Core.fmtMeters(stepMeters(), s.optBoolean("metric")) + ".");
     }
 
@@ -115,7 +117,8 @@ public class ExploreActivity extends Screen {
             if (err != null) {
                 where = "";
                 describe();
-                say(short_ ? "Nothing with an address here." : "Couldn't tell what's here. " + Core.why(err));
+                say(short_ ? "Nothing with an address here." : "Couldn't tell what's here. " + Core.why(err),
+                    short_ ? Sounds.NONE : Sounds.ERROR);
                 return;
             }
             where = Core.str(res, "address");
@@ -131,7 +134,7 @@ public class ExploreActivity extends Screen {
                 if (d > 0.01) extra = " That's " + Core.fmtDistance(d, s.optBoolean("metric")) + " "
                     + Core.compass(Core.bearing(p.optDouble("lat"), p.optDouble("lon"), la, lo)) + " of " + Core.str(p, "name") + ".";
             }
-            say("Here: " + where + "." + extra);
+            say("Here: " + where + "." + extra, Sounds.DONE);
         });
     }
 

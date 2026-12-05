@@ -75,14 +75,14 @@ public class NearbyActivity extends Screen {
         String q = name.getText().toString().trim();
         double r = Core.RADII_MILES[Math.max(0, radius.getSelectedItemPosition())] * 1609.344;
         double lat = at.optDouble("lat"), lon = at.optDouble("lon");
-        say("Looking for " + (q.isEmpty() ? cat.toLowerCase() : q) + "...");
+        say("Looking for " + (q.isEmpty() ? cat.toLowerCase() : q) + "...", Sounds.WORKING);
         // Only the newest search counts: an older one that answers late
         // can't replace newer results.
         final int mine = ++searches;
         run(() -> Core.findPlaces(s, lat, lon, cat, r, q.isEmpty() ? null : q), (res, err) -> {
             if (mine != searches) return;
             if (err != null) {
-                say("Couldn't look nearby. " + Core.why(err));
+                say("Couldn't look nearby. " + Core.why(err), Sounds.ERROR);
                 return;
             }
             near = Core.places(res);
@@ -91,7 +91,8 @@ public class NearbyActivity extends Screen {
             for (JSONObject n : near) l.add(Core.placeLine(n, m));
             rows(out, l, "Nothing found. Try a bigger distance.", i -> act(at, near.get(i)));
             String note = (String) res[2];
-            say(near.size() + " found, nearest first, from " + res[1] + "." + (note.isEmpty() ? "" : " " + note));
+            say(near.size() + " found, nearest first, from " + res[1] + "." + (note.isEmpty() ? "" : " " + note),
+                near.isEmpty() ? Sounds.NONE : Sounds.DONE);
             focusFirst(out);
         });
     }
@@ -133,7 +134,7 @@ public class NearbyActivity extends Screen {
                 String used = Store.addPlace(this, s, name, p);
                 Checker.schedule(this);
                 say("Saved " + used + "."
-                    + (used.equals(name) ? "" : " " + name + " is already a saved place, so this one is called " + used + "."));
+                    + (used.equals(name) ? "" : " " + name + " is already a saved place, so this one is called " + used + "."), Sounds.SAVED);
             });
         });
     }
