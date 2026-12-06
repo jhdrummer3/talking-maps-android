@@ -4,8 +4,8 @@ let
     config = { allowUnfree = true; android_sdk.accept_license = true; };
   };
   android = pkgs.androidenv.composeAndroidPackages {
-    platformVersions = [ "35" ];
-    buildToolsVersions = [ "35.0.0" ];
+    platformVersions = [ "37.2" ];
+    buildToolsVersions = [ "37.0.0" ];
     includeEmulator = false;
     includeSystemImages = false;
     includeNDK = false;

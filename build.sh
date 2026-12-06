@@ -4,8 +4,8 @@
 # file safe: phones only accept updates signed with the same key).
 set -euo pipefail
 cd "$(dirname "$0")"
-BT=$ANDROID_HOME/build-tools/35.0.0
-JAR=$ANDROID_HOME/platforms/android-35/android.jar
+BT=$ANDROID_HOME/build-tools/37.0.0
+JAR=$ANDROID_HOME/platforms/android-37.2/android.jar
 VERSION_CODE=${VERSION_CODE:-2}
 VERSION_NAME=${VERSION_NAME:-1.1}
 rm -rf build && mkdir -p build/gen build/classes build/dex
